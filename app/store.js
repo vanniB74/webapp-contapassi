@@ -6,23 +6,21 @@
    ========================================================================== */
 import { getProfile, saveProfile, ensureProfile, todayKey } from "./db.js";
 
-/** Stato vivo (non persistente) dell'app. */
 export const state = {
   profile: null,
   ready: false,
-  sensorState: "still",     // still | walking | stairs | vehicle | paused_gap
+  sensorState: "still",
   sessionActive: false,
+  sessionId: null,
   live: { passi: 0, scalini: 0, distanza_m: 0, kcal: 0, acqua_ml: 0, veicolo_m: 0, attivo_s: 0 },
-  week: [],                 // ultimi 7 giorni da S3 (vuoto in Fase 1)
+  week: [],
   online: navigator.onLine,
 };
 
-/** Sottoscrittori al cambiamento di stato (pub/sub semplice). */
 const listeners = new Set();
 export function subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); }
 export function emit() { for (const fn of listeners) try { fn(state); } catch (e) { console.error(e); } }
 
-/** Inizializza lo store: carica il profilo e i totali di oggi. */
 export async function initStore() {
   state.profile = await ensureProfile();
   state.live.acqua_ml = await getTodayWater();
@@ -34,16 +32,17 @@ export async function initStore() {
   return state.profile;
 }
 
-/* ---------------- Operazioni su S1 ----------------------------------------- */
 export async function updateProfile(patch) {
   state.profile = await saveProfile(patch);
   emit();
   return state.profile;
 }
 
-/* ---------------- Obiettivi, acqua, calorie -------------------------------- */
+export function resetLive() {
+  state.live = { passi: 0, scalini: 0, distanza_m: 0, kcal: 0, acqua_ml: state.live.acqua_ml, veicolo_m: 0, attivo_s: 0 };
+  emit();
+}
 
-/** Acqua di oggi (chiave content_cache: acqua_YYYY-MM-DD). */
 export async function getTodayWater() {
   const { getContent } = await import("./db.js");
   return (await getContent(`acqua_${todayKey()}`, 0)) || 0;
@@ -58,11 +57,9 @@ export async function addWater(ml = 200) {
   return next;
 }
 
-/** Obiettivi: passi, acqua, kcal. */
 export function goals() {
   const p = state.profile || {};
   const o = p.obiettivi || { passi: 8000, acqua_ml: 2000, kcal: 400 };
-  // Variante motoria: obiettivi iniziali più bassi.
   if (p.modalita === "motoria") {
     return {
       passi: Math.round(o.passi * 0.7) || 5600,
@@ -73,12 +70,8 @@ export function goals() {
   return { ...o };
 }
 
-/** Stima della lunghezza del passo da altezza/sesso/età (formula dichiarata).
- *  Nessun valore di ripiego silenzioso: se manca l'altezza restituisce null
- *  e l'app chiede il dato. */
 export function stimaPassoCm(altezza_cm, sesso = "", eta = null) {
   if (!altezza_cm) return null;
-  // passo ≈ altezza * 0.415 (donna) / 0.413 (uomo), calato leggermente con l'età.
   let k = sesso === "donna" ? 0.415 : sesso === "uomo" ? 0.413 : 0.414;
   let passo = altezza_cm * k;
   if (eta && eta > 65) passo *= 0.96;
@@ -86,23 +79,19 @@ export function stimaPassoCm(altezza_cm, sesso = "", eta = null) {
   return Math.round(passo);
 }
 
-/** BMR con Mifflin-St Jeor. Restituisce null se mancano i dati. */
 export function bmr(p = state.profile) {
   if (!p || !p.peso_kg || !p.altezza_cm || !p.eta) return null;
   const s = p.sesso === "donna" ? -161 : p.sesso === "uomo" ? 5 : 0;
-  if (s === 0) return null; // sesso non impostato: non stimare
+  if (s === 0) return null;
   return Math.round(10 * p.peso_kg + 6.25 * p.altezza_cm - 5 * p.eta + s);
 }
 
-/** Obiettivo idratazione (ml) adattato a peso e attività. */
 export function hydrationTarget(p = state.profile) {
   if (!p || !p.peso_kg) return 2000;
-  return Math.round(p.peso_kg * 35); // ~35 ml/kg
+  return Math.round(p.peso_kg * 35);
 }
 
-/** Restituisce gli ultimi 7 giorni da S3 (vuoto in Fase 1: nessuno storico). */
 async function getWeek() {
-  // Fase 5: legge S3 daily_ledger. Per ora restituisce array vuoto di 7 giorni.
   const out = [];
   const oggi = new Date();
   for (let i = 6; i >= 0; i--) {
@@ -113,7 +102,6 @@ async function getWeek() {
   return out;
 }
 
-/* ---------------- Skin e animazioni ---------------------------------------- */
 const SKIN_CLASSES = {
   base: "",
   chiara: "skin-chiara",
@@ -123,8 +111,6 @@ const SKIN_CLASSES = {
   personalizzata: "skin-personalizzata",
 };
 
-/** Applica la skin scelta come classe su :root e, per la skin personalizzata,
- *  imposta --hero-img sull'immagine utente con uno strato scuro garantito. */
 export function applySkin(skin_id, custom_ref = "") {
   const root = document.documentElement;
   Object.values(SKIN_CLASSES).forEach((c) => c && root.classList.remove(c));
@@ -141,7 +127,6 @@ export function applyAnimations(attive) {
   root.classList.toggle("animazioni-off", !attive);
 }
 
-/** Preferiti alimenti (S1.preferiti_alimenti). */
 export async function togglePreferito(id) {
   const p = state.profile;
   const list = new Set(p.preferiti_alimenti || []);

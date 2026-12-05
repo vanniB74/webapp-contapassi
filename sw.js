@@ -1,11 +1,10 @@
 /* ============================================================================
    Contapassi PWA — Service Worker
-   Fase 1: cache dell'app shell per funzionamento offline e installabilità.
-   Strategia: cache-first sull'app shell (asset statici di Fase 1),
-   network-first per il resto (le pagine future con dati remoti gestiranno la
-   loro cache nei moduli competenti).
+   Cache dell'app shell per funzionamento offline e installabilità.
+   Strategia: cache-first sull'app shell (asset statici), network-first per
+   le navigazioni. Fase 2: VERSION contapassi-v2 (invalida la cache v1).
    ========================================================================== */
-const VERSION = "contapassi-v1";
+const VERSION = "contapassi-v2";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -25,6 +24,7 @@ const APP_SHELL = [
   "./assets/img/icon-512.png",
   "./assets/img/apple-touch-icon-180.png",
   "./assets/img/favicon-32.png",
+  "./assets/img/favicon.ico",
   "./assets/img/avatars/avatar-1.png",
   "./assets/img/avatars/avatar-2.png",
   "./assets/img/avatars/avatar-3.png",
@@ -35,7 +35,6 @@ const APP_SHELL = [
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
     const cache = await caches.open(VERSION);
-    // Aggiunge in batch; ignora i singoli fallimenti (es. file futuri mancanti)
     await Promise.all(
       APP_SHELL.map((url) =>
         cache.add(new Request(url, { cache: "reload" })).catch(() => {})
@@ -56,13 +55,9 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("fetch", (event) => {
   const req = event.request;
   if (req.method !== "GET") return;
-
   const url = new URL(req.url);
-  // Solo same-origin: lascia passare le richieste a Google Maps, OpenStreetMap,
-  // Open Food Facts, API del backend (fase 7) senza interferire.
   if (url.origin !== self.location.origin) return;
 
-  // Navigazioni: prova network, fallback alla app shell cached.
   if (req.mode === "navigate") {
     event.respondWith(
       (async () => {
@@ -80,7 +75,6 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Asset statici: cache-first.
   event.respondWith(
     (async () => {
       const cached = await caches.match(req);
@@ -99,7 +93,6 @@ self.addEventListener("fetch", (event) => {
   );
 });
 
-// Messaggio dal client per forzare l'attivazione dopo un update.
 self.addEventListener("message", (event) => {
   if (event.data === "SKIP_WAITING") self.skipWaiting();
 });

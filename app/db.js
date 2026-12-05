@@ -7,32 +7,41 @@
    successive, con le stesse regole di isolamento.
    ========================================================================== */
 export const DB_NAME = "contapassi";
-export const DB_VERSION = 1;
+export const DB_VERSION = 2;
 
+/** Silos e object store */
 export const SILOS = {
-  S1: "user_profile",
-  S2_STREAM: "active_stream",
-  S2_STATE: "state_log",
-  S3_LEDGER: "daily_ledger",
-  S3_MAPS: "daily_maps",
-  S4_DEMO: "pivot_demo",
-  S4_CONTENT: "content_cache",
-  S4_FOOD: "food_cache",
+  S1: "user_profile",        // Identità e calibrazione (singolo record, key=1)
+  S2_STREAM: "active_stream",   // Telemetria grezza in sessione attiva
+  S2_STATE: "state_log",        // Cambi di stato
+  S3_LEDGER: "daily_ledger",    // Storico consolidato giornaliero
+  S3_MAPS: "daily_maps",        // Immagini mappa del giorno
+  S4_DEMO: "pivot_demo",        // Record demo (is_demo true)
+  S4_CONTENT: "content_cache",  // webmaster_public, ricette, FAQ, manuale
+  S4_FOOD: "food_cache",        // cache alimenti
 };
 
 let _db = null;
 
+/** Apre (o crea) il database IndexedDB. Versione controllata da DB_VERSION. */
 export function openDB() {
   if (_db) return Promise.resolve(_db);
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = (ev) => {
       const db = ev.target.result;
+      const oldVersion = ev.oldVersion;
       if (!db.objectStoreNames.contains(SILOS.S1)) {
         db.createObjectStore(SILOS.S1, { keyPath: "id" });
       }
+      // S2_STREAM: in v1 aveva keyPath session_id (un record per sessione).
+      // In v2 → autoIncrement id + indice session_id, per bufferare più campioni.
+      if (db.objectStoreNames.contains(SILOS.S2_STREAM) && oldVersion < 2) {
+        db.deleteObjectStore(SILOS.S2_STREAM);
+      }
       if (!db.objectStoreNames.contains(SILOS.S2_STREAM)) {
-        const s = db.createObjectStore(SILOS.S2_STREAM, { keyPath: "session_id" });
+        const s = db.createObjectStore(SILOS.S2_STREAM, { keyPath: "id", autoIncrement: true });
+        s.createIndex("session", "session_id", { unique: false });
         s.createIndex("ts", "timestamp", { unique: false });
         s.createIndex("stato", "stato", { unique: false });
       }
@@ -42,7 +51,7 @@ export function openDB() {
         s.createIndex("ts", "timestamp", { unique: false });
       }
       if (!db.objectStoreNames.contains(SILOS.S3_LEDGER)) {
-        db.createObjectStore(SILOS.S3_LEDGER, { keyPath: "data" });
+        db.createObjectStore(SILOS.S3_LEDGER, { keyPath: "data" }); // data = YYYY-MM-DD
       }
       if (!db.objectStoreNames.contains(SILOS.S3_MAPS)) {
         db.createObjectStore(SILOS.S3_MAPS, { keyPath: "data" });
@@ -64,6 +73,7 @@ export function openDB() {
   });
 }
 
+/** Helper generico per transazioni in lettura/scrittura. */
 function tx(store, mode = "readonly") {
   return openDB().then((db) => {
     const t = db.transaction(store, mode);
@@ -131,6 +141,49 @@ export async function ensureProfile() {
     p = await saveProfile({ install_uuid: genUUID() });
   }
   return p;
+}
+
+/* ---------------- S2: active_stream & state_log -------------------------------
+   Telemetria grezza in sessione attiva. Buffer ad alta frequenza.
+   Registra ogni cambio di stato in state_log. Si consolida e si svuota
+   allo stop o alla chiusura notturna (Fase 5).
+----------------------------------------------------------------------------- */
+let _sessionCounter = 0;
+
+export function newSessionId() {
+  _sessionCounter += 1;
+  return `s_${Date.now()}_${_sessionCounter}`;
+}
+
+export async function appendStream(sample) {
+  const store = await tx(SILOS.S2_STREAM, "readwrite");
+  await reqToPromise(store.put(sample));
+}
+
+export async function appendStateLog(entry) {
+  const store = await tx(SILOS.S2_STATE, "readwrite");
+  await reqToPromise(store.put(entry));
+}
+
+export async function clearStream(session_id) {
+  return openDB().then((db) => {
+    return new Promise((resolve, reject) => {
+      const t = db.transaction(SILOS.S2_STREAM, "readwrite");
+      const store = t.objectStore(SILOS.S2_STREAM);
+      const idx = store.index("ts");
+      const req = idx.openCursor(IDBKeyRange.bound(0, Date.now() + 1));
+      req.onsuccess = () => {
+        const cur = req.result;
+        if (cur) {
+          const v = cur.value;
+          if (!session_id || v.session_id === session_id) cur.delete();
+          cur.continue();
+        }
+      };
+      t.oncomplete = () => resolve();
+      t.onerror = () => reject(t.error);
+    });
+  });
 }
 
 export async function getContent(key, fallback = null) {
