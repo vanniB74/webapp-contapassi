@@ -1,0 +1,12 @@
+# ZCode Sites stage (non va nel repo)
+.zcode-site/
+.zcode-site.json
+
+# Log e temporanei
+*.log
+__pycache__/
+.DS_Store
+node_modules/
+
+# Dati locali dell'app (mai nel repo)
+.contapassi-data/

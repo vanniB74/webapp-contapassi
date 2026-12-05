@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0B1628" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#0B1628">
+  <meta name="description" content="Contapassi veritiero: passi, scalini, calorie e percorso reali, con privacy sul dispositivo. PWA installabile.">
+  <meta name="color-scheme" content="dark light">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Contapassi">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="32x32" href="assets/img/favicon-32.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="assets/img/apple-touch-icon-180.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="assets/img/icon-192.png">
+
+  <!-- Preload hero (prioritaria sui telefoni) -->
+  <link rel="preload" as="image" href="assets/img/hero-800.webp" fetchpriority="high">
+
+  <title>Contapassi — Passi veri, privacy sul dispositivo</title>
+  <link rel="stylesheet" href="styles/app.css">
+</head>
+<body>
+  <!-- Schermata di avvio (in-app) -->
+  <div id="splash" class="splash" role="status" aria-live="polite">
+    <div class="splash__logo anim" aria-hidden="true"></div>
+    <h1 class="splash__title">Contapassi</h1>
+    <p class="splash__sub">Passi veri, privacy sul dispositivo</p>
+  </div>
+
+  <!-- Onboarding primo avvio -->
+  <div id="onboard" class="onboard-backdrop" hidden>
+    <div class="onboard">
+      <h2><span class="logo splash__logo anim" style="width:40px;height:40px;background-size:cover"></span> Benvenuto in Contapassi</h2>
+      <p style="font-size:var(--fs-sm);color:var(--fg-su-notte-debole)">Prima di iniziare, dimmi come vuoi essere chiamato nell'app. Il nome resta sul tuo dispositivo.</p>
+      <form id="onboardForm">
+        <div class="field">
+          <label for="on-nome">Nome visualizzato</label>
+          <input id="on-nome" name="nome" type="text" required maxlength="40" placeholder="es. Giovanni" autofocus>
+        </div>
+        <button type="submit" class="btn btn--primary btn--block">Inizia</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- App shell -->
+  <div class="app-shell">
+    <!-- Menu burger a cassetto da destra -->
+    <div id="drawerScrim" class="drawer-scrim" aria-hidden="true"></div>
+    <aside id="drawer" class="drawer" role="dialog" aria-modal="true" aria-label="Menu di navigazione" aria-hidden="true">
+      <div id="drawerHead" class="drawer__head"></div>
+      <nav><ul id="drawerNav" class="drawer__nav" role="list"></ul></nav>
+      <div class="drawer__foot">
+        <button id="installBtn" class="btn btn--ghost btn--block" hidden>Installa l'app</button>
+        <p class="mt-2">Copyright 2026 Giovanni Burdi</p>
+      </div>
+    </aside>
+
+    <!-- Contenuto pagine -->
+    <main id="view" class="app-view" tabindex="-1"></main>
+
+    <!-- Piè di pagina (vuoto fino alla Fase 7: contatti webmaster non ancora disponibili) -->
+    <footer class="app-foot">
+      <div class="app-foot__inner">
+        <div class="app-foot__webmaster">
+          <span class="item text-muted">Contatti webmaster: disponibili dalla Fase 7</span>
+        </div>
+        <div class="copy">Contapassi · PWA · Fase 1 (struttura, design, profilo) · Copyright 2026 Giovanni Burdi</div>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="app/app.js"></script>
+</body>
+</html>
