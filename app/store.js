@@ -1,8 +1,5 @@
 /* ============================================================================
    Contapassi PWA — Store applicativo
-   Stato vivo dell'app (profilo, stato sensore, contatori live) e helper
-   di calcolo che dipendono solo da S1. Nessun segreto, nessun dato inventato:
-   se un dato manca l'app lo dice e lascia il campo vuoto.
    ========================================================================== */
 import { getProfile, saveProfile, ensureProfile, todayKey } from "./db.js";
 
@@ -12,6 +9,8 @@ export const state = {
   sensorState: "still",
   sessionActive: false,
   sessionId: null,
+  gpsActive: false,
+  gpsError: null,
   live: { passi: 0, scalini: 0, distanza_m: 0, kcal: 0, acqua_ml: 0, veicolo_m: 0, attivo_s: 0 },
   week: [],
   online: navigator.onLine,
@@ -61,11 +60,7 @@ export function goals() {
   const p = state.profile || {};
   const o = p.obiettivi || { passi: 8000, acqua_ml: 2000, kcal: 400 };
   if (p.modalita === "motoria") {
-    return {
-      passi: Math.round(o.passi * 0.7) || 5600,
-      acqua_ml: o.acqua_ml || 2000,
-      kcal: Math.round(o.kcal * 0.75) || 300,
-    };
+    return { passi: Math.round(o.passi * 0.7) || 5600, acqua_ml: o.acqua_ml || 2000, kcal: Math.round(o.kcal * 0.75) || 300 };
   }
   return { ...o };
 }
@@ -102,29 +97,18 @@ async function getWeek() {
   return out;
 }
 
-const SKIN_CLASSES = {
-  base: "",
-  chiara: "skin-chiara",
-  contrasto: "skin-contrasto",
-  oro: "skin-oro",
-  arancione: "skin-arancione",
-  personalizzata: "skin-personalizzata",
-};
+const SKIN_CLASSES = { base: "", chiara: "skin-chiara", contrasto: "skin-contrasto", oro: "skin-oro", arancione: "skin-arancione", personalizzata: "skin-personalizzata" };
 
 export function applySkin(skin_id, custom_ref = "") {
   const root = document.documentElement;
   Object.values(SKIN_CLASSES).forEach((c) => c && root.classList.remove(c));
   if (skin_id && SKIN_CLASSES[skin_id]) root.classList.add(SKIN_CLASSES[skin_id]);
-  if (skin_id === "personalizzata" && custom_ref) {
-    root.style.setProperty("--hero-img", `url("${custom_ref}")`);
-  } else {
-    root.style.removeProperty("--hero-img");
-  }
+  if (skin_id === "personalizzata" && custom_ref) root.style.setProperty("--hero-img", `url("${custom_ref}")`);
+  else root.style.removeProperty("--hero-img");
 }
 
 export function applyAnimations(attive) {
-  const root = document.documentElement;
-  root.classList.toggle("animazioni-off", !attive);
+  document.documentElement.classList.toggle("animazioni-off", !attive);
 }
 
 export async function togglePreferito(id) {
