@@ -2,6 +2,7 @@
 export async function apiGet(path) { try { const r = await fetch(path); const d = await r.json(); return r.ok ? { ok: true, ...d } : { ok: false, error: d.error }; } catch { return { ok: false, error: "Rete non disponibile" }; } }
 export async function apiPost(path, body, h = {}) { try { const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", ...h }, body: JSON.stringify(body) }); const d = await r.json(); return r.ok ? { ok: true, ...d } : { ok: false, error: d.error }; } catch { return { ok: false, error: "Rete non disponibile" }; } }
 export async function getContent(key) { const r = await apiGet(`/api/content/${key}`); return r.ok ? r.valore : null; }
+export async function getPublicConfig() { return apiGet("/api/config"); }
 export async function getSetupStatus() { const r = await apiGet("/api/setup/status"); return r.ok ? r.setup_completed : null; }
 export async function doSetup(token, data) { return apiPost("/api/setup", data, { "X-Setup-Token": token }); }
 export async function login(password) { return apiPost("/api/login", { password }); }
