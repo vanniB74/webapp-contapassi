@@ -1,19 +1,16 @@
 /* ============================================================================
-   Contapassi PWA — Sensor Fusion e Activity Classifier (Fase 2-3)
+   Contapassi PWA — Sensor Fusion e Activity Classifier (Fase 2-4)
+   Fase 4: scalini automatici (accelerometro + barometro), MET dinamico da GPS,
+   minuti aerobici.
    ========================================================================== */
 import { state, emit, resetLive } from "./store.js";
 import { saveProfile, appendStream, appendStateLog, newSessionId, getConfig } from "./db.js";
 import { startGPS, stopGPS, lastFixData, onGPS, clearTrack, clearGPSError } from "./gps.js";
 
-const GRAVITY = 9.81;
-const LOW_PASS_ALPHA = 0.2;
-const SOGLIA_STILL_G = 0.18;
-const SECONDI_STILL = 10;
-const SECONDI_WALK_TO_STILL = 5;
-const MIN_STEPS_SEQUENCE = 4;
-const STREAM_SAMPLE_MS = 2000;
-const INTERVAL_STD = { min: 0.25, max: 2.0 };
-const INTERVAL_MOT = { min: 0.30, max: 2.5 };
+const GRAVITY = 9.81, LOW_PASS_ALPHA = 0.2, SOGLIA_STILL_G = 0.18;
+const SECONDI_STILL = 10, SECONDI_WALK_TO_STILL = 5, MIN_STEPS_SEQUENCE = 4, STREAM_SAMPLE_MS = 2000;
+const INTERVAL_STD = { min: 0.25, max: 2.0 }, INTERVAL_MOT = { min: 0.30, max: 2.5 };
+const STAIRS_PEAK_MULT = 1.8, BARO_STAIRS_DELTA_PA = 2.0, SOGLIA_ACCURACY_M = 50;
 
 let active = false, session_id = null, motionHandler = null, wakeLock = null;
 let filteredMag = GRAVITY, prevDev = 0, peakState = "idle", peakMaxDev = 0, peakMaxTime = 0;
@@ -22,6 +19,7 @@ let stillSince = null, lastStreamSample = 0, deltaPassiSinceSample = 0, deltaSca
 let manualStairsUntil = 0, recentIntervals = [];
 let config = { soglia_veicolo_kmh: 25, durata_veicolo_s: 10, raggio_luoghi_m: 50 };
 let speedAboveSince = null, vehicleResumeCadenceSince = null, gpsUnsub = null;
+let baroSensor = null, baroPressure = null, baroPressureBaseline = null, stairsAutoUntil = 0;
 
 function params() {
   const p = state.profile || {};
@@ -31,7 +29,7 @@ function params() {
 
 export async function requestMotionPermission() {
   if (typeof DeviceMotionEvent !== "undefined" && typeof DeviceMotionEvent.requestPermission === "function") {
-    try { const res = await DeviceMotionEvent.requestPermission(); return res === "granted"; } catch (e) { return false; }
+    try { return (await DeviceMotionEvent.requestPermission()) === "granted"; } catch (e) { return false; }
   }
   return true;
 }
@@ -51,13 +49,11 @@ export async function startSensors() {
   speedAboveSince = null; vehicleResumeCadenceSince = null;
   await requestWakeLock();
   if ("DeviceMotionEvent" in window) { motionHandler = (e) => onMotion(e); window.addEventListener("devicemotion", motionHandler); }
-  document.addEventListener("visibilitychange", onVisibility);
-  window.addEventListener("blur", onVisibility);
-  const gpsOk = startGPS();
-  state.gpsActive = gpsOk;
+  document.addEventListener("visibilitychange", onVisibility); window.addEventListener("blur", onVisibility);
+  const gpsOk = startGPS(); state.gpsActive = gpsOk;
   if (gpsOk) gpsUnsub = onGPS(onGPSSample);
-  transitionTo("still", "avvio sessione");
-  emit();
+  startBarometer();
+  transitionTo("still", "avvio sessione"); emit();
   return true;
 }
 
@@ -66,13 +62,12 @@ export function stopSensors() {
   writeStreamSample(true);
   active = false; state.sessionActive = false;
   if (motionHandler) { window.removeEventListener("devicemotion", motionHandler); motionHandler = null; }
-  document.removeEventListener("visibilitychange", onVisibility);
-  window.removeEventListener("blur", onVisibility);
+  document.removeEventListener("visibilitychange", onVisibility); window.removeEventListener("blur", onVisibility);
   if (gpsUnsub) { gpsUnsub(); gpsUnsub = null; }
   stopGPS(); state.gpsActive = false;
+  stopBarometer();
   releaseWakeLock();
-  transitionTo("still", "stop sessione");
-  emit();
+  transitionTo("still", "stop sessione"); emit();
 }
 
 function onMotion(e) {
@@ -122,14 +117,24 @@ function onStepCandidate(t, P) {
       pendingSteps = []; lastValidStepTime = t;
       if (state.sensorState === "still") transitionTo("walking", "sequenza ≥4 passi");
     }
-  } else { commitStep(t, P); lastValidStepTime = t; }
+  } else {
+    const isStairs = isStairsStep(P);
+    if (isStairs) commitStair(t, P); else commitStep(t, P);
+    lastValidStepTime = t;
+  }
+}
+
+function isStairsStep(P) {
+  if (performance.now() < stairsAutoUntil) return true;
+  if (peakMaxDev > P.soglia * STAIRS_PEAK_MULT) return true;
+  return false;
 }
 
 function commitStep(t, P) {
   state.live.passi += 1;
   state.live.distanza_m += P.passo_cm / 100;
   state.live.attivo_s += lastStepTime > 0 ? Math.min(2, (t - lastStepTime) / 1000) : 0;
-  const met = cadenzaMET();
+  const met = dynamicMET();
   const ore = lastStepTime > 0 ? Math.min(2, (t - lastStepTime) / 1000) / 3600 : 0.5 / 3600;
   state.live.kcal += met * P.peso_kg * ore * P.fattore_sforzo;
   deltaPassiSinceSample += 1;
@@ -141,7 +146,7 @@ function commitStair(t, P) {
   state.live.distanza_m += P.passo_cm / 100;
   state.live.kcal += 7.5 * P.peso_kg * (0.5 / 3600) * P.fattore_sforzo;
   deltaScaliniSinceSample += 1; deltaPassiSinceSample += 1;
-  if (state.sensorState !== "stairs") transitionTo("stairs", "scale manuali");
+  if (state.sensorState !== "stairs") transitionTo("stairs", "scale");
   emit();
 }
 
@@ -149,6 +154,17 @@ function cadenzaMET() {
   const spm = cadenzaSpm();
   if (spm < 90) return 2.0; if (spm < 115) return 3.5; if (spm < 130) return 4.5; return 6.0;
 }
+
+function dynamicMET() {
+  const fix = lastFixData();
+  const speed = fix?.speed_kmh;
+  if (speed != null && speed > 0) {
+    if (speed < 3) return 2.0; if (speed < 5) return 3.0; if (speed < 7) return 4.0; if (speed < 8) return 5.0; return 6.5;
+  }
+  return cadenzaMET();
+}
+
+export function aerobiciMin() { return Math.floor((state.live.attivo_s || 0) / 60); }
 export function cadenzaSpm() {
   if (recentIntervals.length === 0) return 0;
   const avg = recentIntervals.reduce((a, b) => a + b, 0) / recentIntervals.length;
@@ -159,20 +175,17 @@ function transitionTo(newState, motivo) {
   const prev = state.sensorState;
   if (prev === newState && motivo !== "avvio sessione") return;
   state.sensorState = newState;
-  const entry = { session_id, timestamp: Date.now(), stato_precedente: prev, stato_nuovo: newState, velocita_kmh: 0, cadenza_spm: cadenzaSpm(), motivo, is_demo: false };
-  appendStateLog(entry).catch((e) => console.warn("state_log:", e));
+  appendStateLog({ session_id, timestamp: Date.now(), stato_precedente: prev, stato_nuovo: newState, velocita_kmh: 0, cadenza_spm: cadenzaSpm(), motivo, is_demo: false }).catch((e) => console.warn(e));
   emit();
 }
 
 function writeStreamSample(final) {
   if (!session_id) return;
   const fix = lastFixData();
-  const sample = { session_id, timestamp: Date.now(), stato: state.sensorState, delta_passi: deltaPassiSinceSample, delta_scalini: deltaScaliniSinceSample, lat: fix?.lat ?? null, lng: fix?.lng ?? null, gps_accuracy_m: fix?.accuracy_m ?? null, speed_kmh: fix?.speed_kmh ?? 0, cadenza_spm: cadenzaSpm(), altitudine_baro: null, is_demo: false };
+  appendStream({ session_id, timestamp: Date.now(), stato: state.sensorState, delta_passi: deltaPassiSinceSample, delta_scalini: deltaScaliniSinceSample, lat: fix?.lat ?? null, lng: fix?.lng ?? null, gps_accuracy_m: fix?.accuracy_m ?? null, speed_kmh: fix?.speed_kmh ?? 0, cadenza_spm: cadenzaSpm(), altitudine_baro: baroPressure, is_demo: false }).catch((e) => console.warn(e));
   deltaPassiSinceSample = 0; deltaScaliniSinceSample = 0;
-  appendStream(sample).catch((e) => console.warn("stream:", e));
 }
 
-const SOGLIA_ACCURACY_M = 50;
 function onGPSSample(sample) {
   if (!active) return;
   const now = performance.now();
@@ -191,7 +204,7 @@ function onGPSSample(sample) {
       if (cadenzaSpm() > 0) {
         if (vehicleResumeCadenceSince === null) vehicleResumeCadenceSince = now;
         if (now - vehicleResumeCadenceSince >= config.durata_veicolo_s * 1000) {
-          transitionTo("walking", `cadenza coerente dopo veicolo (${cadenzaSpm()} spm)`);
+          transitionTo("walking", `cadenza coerente dopo veicolo`);
           vehicleResumeCadenceSince = null;
         }
       } else { vehicleResumeCadenceSince = null; }
@@ -201,9 +214,7 @@ function onGPSSample(sample) {
 
 function onVisibility() {
   if (!active) return;
-  if (document.hidden || !document.hasFocus()) {
-    if (state.sensorState !== "paused_gap") transitionTo("paused_gap", "tab hidden / blur");
-  }
+  if (document.hidden || !document.hasFocus()) { if (state.sensorState !== "paused_gap") transitionTo("paused_gap", "tab hidden"); }
 }
 
 export function startManualStairs(durationMs = 30000) {
@@ -219,7 +230,25 @@ export async function requestWakeLock() {
   try { wakeLock = await navigator.wakeLock.request("screen"); wakeLock.addEventListener?.("release", () => { wakeLock = null; }); } catch (e) { wakeLock = null; }
 }
 export async function releaseWakeLock() { try { if (wakeLock) await wakeLock.release(); } catch (e) {} wakeLock = null; }
-export async function reacquireWakeLock() { if (active && !wakeLock && document.visibilityState === "visible") await requestWakeLock(); }
+
+export function startBarometer() {
+  if (typeof BarometricPressureSensor === "undefined") return false;
+  try {
+    baroSensor = new BarometricPressureSensor({ frequency: 1 });
+    baroSensor.addEventListener("reading", () => {
+      const p = baroSensor.reading?.pressure; if (p == null) return;
+      if (baroPressureBaseline == null) baroPressureBaseline = p;
+      const prev = baroPressure; baroPressure = p;
+      if (prev != null && Math.abs(p - prev) > BARO_STAIRS_DELTA_PA) {
+        stairsAutoUntil = performance.now() + 30000;
+        if (state.sensorState === "walking") transitionTo("stairs", "barometro: variazione quota");
+      }
+    });
+    baroSensor.start(); return true;
+  } catch (e) { baroSensor = null; return false; }
+}
+export function stopBarometer() { if (baroSensor) { try { baroSensor.stop(); } catch (e) {} baroSensor = null; } baroPressure = null; baroPressureBaseline = null; }
+export function baroAvailable() { return typeof BarometricPressureSensor !== "undefined"; }
 
 export async function calibraConPassi(passiContati, metriPercorsi) {
   if (!passiContati || !metriPercorsi) return null;
@@ -236,8 +265,8 @@ export async function calibraSensibilita(direzione) {
 }
 
 export function sensorSupport() {
-  return { motion: "DeviceMotionEvent" in window, geolocation: "geolocation" in navigator, barometer: "Barometer" in window || (typeof BarometricPressureSensor !== "undefined"), wakeLock: "wakeLock" in navigator };
+  return { motion: "DeviceMotionEvent" in window, geolocation: "geolocation" in navigator, barometer: baroAvailable(), wakeLock: "wakeLock" in navigator };
 }
 export function debugState() {
-  return { active, session_id, sensorState: state.sensorState, filteredMag: +filteredMag.toFixed(3), peakState, pending: pendingSteps.length, sequenceConfirmed, cadenza: cadenzaSpm(), manualStairs: manualStairsActive() };
+  return { active, session_id, sensorState: state.sensorState, filteredMag: +filteredMag.toFixed(3), peakState, pending: pendingSteps.length, sequenceConfirmed, cadenza: cadenzaSpm(), stairsAuto: performance.now() < stairsAutoUntil, baro: baroPressure };
 }
