@@ -1,53 +1,7 @@
-/* ============================================================================
-   Contapassi PWA — Service Worker (Fase 5)
-   ========================================================================== */
-const VERSION = "contapassi-v4";
-const APP_SHELL = [
-  "./", "./index.html", "./manifest.webmanifest", "./styles/app.css",
-  "./app/db.js", "./app/store.js", "./app/ui.js", "./app/pages.js",
-  "./app/sensors.js", "./app/gps.js", "./app/consolidation.js", "./app/app.js",
-  "./assets/img/logo.gif", "./assets/img/logo-static.png",
-  "./assets/img/hero-800.webp", "./assets/img/hero-800.jpg",
-  "./assets/img/icon-192.png", "./assets/img/icon-512.png",
-  "./assets/img/apple-touch-icon-180.png", "./assets/img/favicon-32.png", "./assets/img/favicon.ico",
-  "./assets/img/avatars/avatar-1.png", "./assets/img/avatars/avatar-2.png",
-  "./assets/img/avatars/avatar-3.png", "./assets/img/avatars/avatar-4.png", "./assets/img/avatars/avatar-5.png"
-];
-
-self.addEventListener("install", (event) => {
-  event.waitUntil((async () => {
-    const cache = await caches.open(VERSION);
-    await Promise.all(APP_SHELL.map((url) => cache.add(new Request(url, { cache: "reload" })).catch(() => {})));
-    await self.skipWaiting();
-  })());
-});
-
-self.addEventListener("activate", (event) => {
-  event.waitUntil((async () => {
-    const keys = await caches.keys();
-    await Promise.all(keys.filter((k) => k !== VERSION).map((k) => caches.delete(k)));
-    await self.clients.claim();
-  })());
-});
-
-self.addEventListener("fetch", (event) => {
-  const req = event.request;
-  if (req.method !== "GET") return;
-  const url = new URL(req.url);
-  if (url.origin !== self.location.origin) return;
-  if (req.mode === "navigate") {
-    event.respondWith((async () => {
-      try { const net = await fetch(req); const cache = await caches.open(VERSION); cache.put("./index.html", net.clone()).catch(() => {}); return net; }
-      catch (e) { const cached = await caches.match("./index.html"); return cached || Response.error(); }
-    })());
-    return;
-  }
-  event.respondWith((async () => {
-    const cached = await caches.match(req);
-    if (cached) return cached;
-    try { const net = await fetch(req); if (net && net.status === 200 && net.type === "basic") { const cache = await caches.open(VERSION); cache.put(req, net.clone()); } return net; }
-    catch (e) { return cached || Response.error(); }
-  })());
-});
-
-self.addEventListener("message", (event) => { if (event.data === "SKIP_WAITING") self.skipWaiting(); });
+/* Contapassi PWA — Service Worker (Fase 7) v5 */
+const VERSION = "contapassi-v5";
+const APP_SHELL = ["./","./index.html","./manifest.webmanifest","./styles/app.css","./app/db.js","./app/store.js","./app/ui.js","./app/pages.js","./app/sensors.js","./app/gps.js","./app/consolidation.js","./app/api.js","./app/app.js","./assets/img/logo.gif","./assets/img/logo-static.png","./assets/img/hero-800.webp","./assets/img/hero-800.jpg","./assets/img/icon-192.png","./assets/img/icon-512.png","./assets/img/apple-touch-icon-180.png","./assets/img/favicon-32.png","./assets/img/favicon.ico","./assets/img/avatars/avatar-1.png","./assets/img/avatars/avatar-2.png","./assets/img/avatars/avatar-3.png","./assets/img/avatars/avatar-4.png","./assets/img/avatars/avatar-5.png"];
+self.addEventListener("install",e=>{e.waitUntil((async()=>{const c=await caches.open(VERSION);await Promise.all(APP_SHELL.map(u=>c.add(new Request(u,{cache:"reload"})).catch(()=>{})));await self.skipWaiting();})())});
+self.addEventListener("activate",e=>{e.waitUntil((async()=>{const k=await caches.keys();await Promise.all(k.filter(x=>x!==VERSION).map(x=>caches.delete(x)));await self.clients.claim();})())});
+self.addEventListener("fetch",e=>{const r=e.request;if(r.method!=="GET")return;const u=new URL(r.url);if(u.origin!==self.location.origin)return;if(u.pathname.startsWith("/api/"))return;if(r.mode==="navigate"){e.respondWith((async()=>{try{const n=await fetch(r);const c=await caches.open(VERSION);c.put("./index.html",n.clone()).catch(()=>{});return n;}catch{const c=await caches.match("./index.html");return c||Response.error();}})());return;}e.respondWith((async()=>{const c=await caches.match(r);if(c)return c;try{const n=await fetch(r);if(n&&n.status===200&&n.type==="basic"){const ca=await caches.open(VERSION);ca.put(r,n.clone());}return n;}catch{return c||Response.error();}})())});
+self.addEventListener("message",e=>{if(e.data==="SKIP_WAITING")self.skipWaiting();});
