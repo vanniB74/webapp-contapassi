@@ -1,13 +1,11 @@
 /* ============================================================================
-   Contapassi PWA — Service Worker
-   Cache dell'app shell per funzionamento offline e installabilità.
-   Fase 3: VERSION v3 (aggiunto gps.js alla shell).
+   Contapassi PWA — Service Worker (Fase 5)
    ========================================================================== */
-const VERSION = "contapassi-v3";
+const VERSION = "contapassi-v4";
 const APP_SHELL = [
   "./", "./index.html", "./manifest.webmanifest", "./styles/app.css",
   "./app/db.js", "./app/store.js", "./app/ui.js", "./app/pages.js",
-  "./app/sensors.js", "./app/gps.js", "./app/app.js",
+  "./app/sensors.js", "./app/gps.js", "./app/consolidation.js", "./app/app.js",
   "./assets/img/logo.gif", "./assets/img/logo-static.png",
   "./assets/img/hero-800.webp", "./assets/img/hero-800.jpg",
   "./assets/img/icon-192.png", "./assets/img/icon-512.png",
@@ -39,29 +37,16 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
   if (req.mode === "navigate") {
     event.respondWith((async () => {
-      try {
-        const net = await fetch(req);
-        const cache = await caches.open(VERSION);
-        cache.put("./index.html", net.clone()).catch(() => {});
-        return net;
-      } catch (e) {
-        const cached = await caches.match("./index.html");
-        return cached || Response.error();
-      }
+      try { const net = await fetch(req); const cache = await caches.open(VERSION); cache.put("./index.html", net.clone()).catch(() => {}); return net; }
+      catch (e) { const cached = await caches.match("./index.html"); return cached || Response.error(); }
     })());
     return;
   }
   event.respondWith((async () => {
     const cached = await caches.match(req);
     if (cached) return cached;
-    try {
-      const net = await fetch(req);
-      if (net && net.status === 200 && net.type === "basic") {
-        const cache = await caches.open(VERSION);
-        cache.put(req, net.clone());
-      }
-      return net;
-    } catch (e) { return cached || Response.error(); }
+    try { const net = await fetch(req); if (net && net.status === 200 && net.type === "basic") { const cache = await caches.open(VERSION); cache.put(req, net.clone()); } return net; }
+    catch (e) { return cached || Response.error(); }
   })());
 });
 
